@@ -327,6 +327,9 @@ body[data-theme="midnight"] .form-error{color:#ff9aa2;background:rgba(255,100,11
   .dday-big{font-size:46px}
 }
 
+/* ---------- 판매자 전용 스튜디오 노출 제어 ---------- */
+body:not([data-studio="1"]) #makeBtn{display:none !important}
+
 /* ---------- reduced motion ---------- */
 @media (prefers-reduced-motion: reduce){
   *,*::before,*::after{animation-duration:.001s !important;animation-iteration-count:1 !important;scroll-behavior:auto !important}
@@ -335,7 +338,7 @@ body[data-theme="midnight"] .form-error{color:#ff9aa2;background:rgba(255,100,11
 }
 </style>
 </head>
-<body data-theme="rose" data-mode="card">
+<body data-theme="rose" data-mode="card" data-studio="0">
 <div class="bg-decor" aria-hidden="true"><div class="blob b1"></div><div class="blob b2"></div><div class="blob b3"></div></div>
 
 <header class="topbar">
@@ -631,9 +634,9 @@ body[data-theme="midnight"] .form-error{color:#ff9aa2;background:rgba(255,100,11
 
     <section class="cta-block">
       <button type="button" class="btn btn-outline" id="replyBtn">💌 이 카드로 답장 / 링크 복사</button>
-      <button type="button" class="btn btn-primary" id="makeBtn">✨ 나도 이런 카드 만들기 (15초 완성)</button>
+      <button type="button" class="btn btn-primary" id="makeBtn" hidden>✨ 나도 이런 카드 만들기 (15초 완성)</button>
     </section>
-    <footer class="footer">본 운세 문구는 재미·응원용입니다. 입력한 내용은 서버에 저장되지 않고 링크 안에만 담깁니다. · GACHI 원 LIFE</footer>
+    <footer class="footer">본 운세 문구는 재미·응원용입니다. 입력한 내용은 서버에 저장되지 않고 링크 안에만 담깁니다.<br>맞춤 디지털 카드 · GACHI 원 LIFE (원픽앤고)</footer>
   </section>
 
   <!-- ===================== STUDIO VIEW ===================== -->
@@ -732,7 +735,7 @@ body[data-theme="midnight"] .form-error{color:#ff9aa2;background:rgba(255,100,11
       </ol>
     </div>
 
-    <footer class="footer">본 운세 문구는 재미·응원용입니다. 입력한 내용은 서버에 저장되지 않고 링크 안에만 담깁니다. · GACHI 원 LIFE</footer>
+    <footer class="footer">본 운세 문구는 재미·응원용입니다. 입력한 내용은 서버에 저장되지 않고 링크 안에만 담깁니다.<br>맞춤 디지털 카드 · GACHI 원 LIFE (원픽앤고)</footer>
   </section>
 </main>
 
@@ -742,6 +745,24 @@ body[data-theme="midnight"] .form-error{color:#ff9aa2;background:rgba(255,100,11
 <script>
 (function () {
   'use strict';
+
+  /* ============ 판매자 전용 스튜디오 게이트 ============ */
+  function hasStudioParam() {
+    try { return new URLSearchParams(location.search).get('studio') === '1'; }
+    catch (e) { return /[?&]studio=1(?:&|$)/.test(location.search || ''); }
+  }
+  var studioEnabled = false;
+  function setStudioEnabled(on) {
+    studioEnabled = !!on;
+    document.body.dataset.studio = studioEnabled ? '1' : '0';
+    var mb = document.getElementById('makeBtn');
+    if (mb) mb.hidden = !studioEnabled;
+  }
+  function cleanBaseUrl() {
+    var o = location.origin;
+    if (o && o !== 'null') return o + location.pathname;
+    return location.href.split('#')[0].split('?')[0];
+  }
 
   /* ============ constants ============ */
   var DEFAULT_DATA = {
@@ -2013,7 +2034,7 @@ body[data-theme="midnight"] .form-error{color:#ff9aa2;background:rgba(255,100,11
     if (res.error) { showFormError(res.error, res.focus); return; }
     var data = res.data;
     state.currentData = data;
-    var base = location.href.split('#')[0];
+    var base = cleanBaseUrl();
     var url = base + '#data=' + encodeData(data);
     var linkBox = $('#linkBox');
     var out = $('#linkOutput');
@@ -2044,6 +2065,7 @@ body[data-theme="midnight"] .form-error{color:#ff9aa2;background:rgba(255,100,11
         showToast('링크 정보를 읽지 못해 기본 카드로 열었어요.');
       }
     } else if (hash === '#studio') {
+      setStudioEnabled(true);
       openStudio(state.currentData || DEFAULT_DATA, { updateHash: false });
     } else if (hash === '' && !isInitial) {
       startCard(DEFAULT_DATA, { preview: false });
@@ -2087,7 +2109,7 @@ body[data-theme="midnight"] .form-error{color:#ff9aa2;background:rgba(255,100,11
 
     $('#replyBtn').addEventListener('click', function () {
       var data = state.currentData || normalizeData(DEFAULT_DATA);
-      var url = location.href.split('#')[0] + '#data=' + encodeData(data);
+      var url = cleanBaseUrl() + '#data=' + encodeData(data);
       copyText(url).then(function (ok) {
         if (ok) showToast('💌 이 카드 링크를 복사했어요! 카톡에 붙여 넣어 답장해 보세요', 2600);
         else showToast('주소창의 링크를 길게 눌러 복사해 주세요 💌', 2800);
@@ -2179,9 +2201,19 @@ body[data-theme="midnight"] .form-error{color:#ff9aa2;background:rgba(255,100,11
     bindEvents();
     confetti.initCanvas();
     var hash = location.hash || '';
+    var studioParam = hasStudioParam();
+    setStudioEnabled(studioParam || hash === '#studio');
     if (hash === '#studio') {
       startCard(DEFAULT_DATA, { preview: false, keepScroll: true });
       openStudio(DEFAULT_DATA, { updateHash: false });
+    } else if (studioParam) {
+      var prefill = DEFAULT_DATA;
+      if (hash.indexOf('#data=') === 0) {
+        var decoded = decodeData(hash.slice(6));
+        if (decoded) prefill = decoded;
+      }
+      state.currentData = normalizeData(prefill);
+      openStudio(state.currentData, { updateHash: false });
     } else {
       routeFromHash(true);
       if (hash.indexOf('#data=') !== 0) startCard(DEFAULT_DATA, { preview: false });
