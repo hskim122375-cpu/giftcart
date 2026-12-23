@@ -193,6 +193,23 @@ body[data-mode="studio"] .topbar-inner{max-width:588px}
 .replay-btn:hover{color:var(--accent);border-color:var(--accent)}
 @keyframes celebratePop{0%{opacity:0;transform:scale(.86) translateY(10px)}100%{opacity:1;transform:none}}
 
+/* ---------- stage 1: mic blow ---------- */
+.mic-btn{margin-bottom:10px;font-size:14px;padding:13px 16px}
+.mic-btn.listening{color:var(--accent);border-color:var(--accent);background:var(--accent-soft);animation:micPulse 1.6s ease-in-out infinite}
+@keyframes micPulse{0%,100%{box-shadow:0 0 0 0 transparent,0 0 0 0 var(--accent-glow)}50%{box-shadow:0 0 0 4px var(--accent-soft),0 0 20px var(--accent-glow)}}
+.mic-live{margin:0 0 10px;padding:10px 12px 9px;border-radius:16px;background:var(--input-bg);border:1px solid var(--line);text-align:center;animation:fadeUp .32s ease both}
+.mic-live-text{margin:0 0 7px;font-size:12.3px;font-weight:800;color:var(--accent);letter-spacing:-.01em;word-break:keep-all}
+.mic-meter{position:relative;height:12px;border-radius:999px;background:var(--chip);border:1px solid var(--line);overflow:hidden;box-shadow:inset 0 1px 3px rgba(0,0,0,.07)}
+.mic-meter-bar{position:absolute;left:0;top:0;bottom:0;width:0%;border-radius:999px;background:linear-gradient(90deg,#9ccfff 0%,#6fb8ff 32%,var(--accent) 68%,#ff7a59 100%);transition:width .07s linear}
+.mic-meter-bar.hot{box-shadow:0 0 12px var(--accent-glow)}
+.mic-meter-scale{display:flex;justify-content:space-between;margin-top:4px;font-size:10px;font-weight:700;color:var(--ink-faint);letter-spacing:.02em}
+.mic-note{margin:0 0 10px;padding:10px 12px;border-radius:14px;background:var(--accent-soft);border:1px dashed var(--accent);font-size:12.3px;line-height:1.55;font-weight:700;color:var(--ink);text-align:center;word-break:keep-all;animation:fadeUp .3s ease both}
+@keyframes flameWind{0%{transform:rotate(-5deg) scale(1,1)}20%{transform:rotate(13deg) skewX(-8deg) scale(1.05,.94)}42%{transform:rotate(-2deg) skewX(2deg) scale(.96,1.06)}62%{transform:rotate(15deg) skewX(-11deg) scale(1.04,.95)}82%{transform:rotate(2deg) scale(.97,1.04)}100%{transform:rotate(-5deg) scale(1,1)}}
+@keyframes flameWindStrong{0%{transform:rotate(3deg) skewX(-5deg) scale(1.07,.9)}34%{transform:rotate(27deg) skewX(-19deg) scale(1.13,.84)}66%{transform:rotate(11deg) skewX(-4deg) scale(1.03,.96)}100%{transform:rotate(3deg) skewX(-5deg) scale(1.07,.9)}}
+.stage.windy .candle:not(.out) .flame-flicker{animation:flameWind .36s ease-in-out infinite}
+.stage.windy .candle:not(.out) .flame-glow{animation:glowPulse .5s ease-in-out infinite;opacity:.95}
+.stage.windy-strong .candle:not(.out) .flame-flicker{animation:flameWindStrong .22s linear infinite}
+
 /* ---------- stage 2: scratch ---------- */
 .scratch-shell{position:relative;border-radius:20px;overflow:hidden;background:var(--scratch-bg);border:1px solid var(--line);box-shadow:inset 0 2px 10px rgba(0,0,0,.04);margin-top:8px}
 .scratch-content{position:relative;padding:12px 14px 11px}
@@ -577,6 +594,16 @@ body:not([data-studio="1"]) #makeBtn{display:none !important}
         <span class="pip-dots" aria-hidden="true"><span class="pip" data-pip="0"></span><span class="pip" data-pip="1"></span><span class="pip" data-pip="2"></span></span>
         <span id="candleCount">남은 촛불 3개</span>
       </div>
+
+      <button type="button" class="btn btn-outline mic-btn" id="micBtn" aria-pressed="false">🎤 마이크로 진짜 불어 끄기</button>
+      <div class="mic-live" id="micLive" hidden>
+        <p class="mic-live-text" id="micLiveText" role="status" aria-live="polite">마이크가 켜졌어요! 화면에 '후~' 불어 보세요</p>
+        <div class="mic-meter" id="micMeter" role="progressbar" aria-label="바람 세기" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+          <span class="mic-meter-bar" id="micMeterBar"></span>
+        </div>
+        <div class="mic-meter-scale" aria-hidden="true"><span>조용</span><span>후~ 바람</span></div>
+      </div>
+      <p class="mic-note" id="micNote" role="status" aria-live="polite" hidden></p>
 
       <button type="button" class="btn btn-primary" id="blowBtn">💨 후~ 불어서 끄기</button>
 
@@ -1672,11 +1699,287 @@ body:not([data-studio="1"]) #makeBtn{display:none !important}
     }
   }
 
+  /* ============ microphone blow detection ============ */
+  var MIC_BTN_LABEL = '🎤 마이크로 진짜 불어 끄기';
+  var MIC_LISTEN_LABEL = '🎤 듣는 중 · 중지';
+  var MIC_ERR_TEXT = "이 화면에선 마이크를 쓰기 어려워요 — 촛불을 톡톡 누르거나 아래 버튼으로 꺼 주세요!";
+  var MIC_CFG = {
+    ON: 0.28,         // 지속된 바람으로 인정할 최소 세기(0~1)
+    SWAY: 0.10,       // 불꽃이 흔들리기 시작하는 세기
+    SUSTAIN_MS: 220,  // 단발성 박수·짧은 소리를 거르는 최소 지속 시간
+    RMS_FLOOR: 0.010, // 이 이하의 입력은 조용한 것으로 봄
+    RMS_RANGE: 0.070  // 0.010 + 0.070 = 0.080 이상이면 최대 세기
+  };
+  var mic = {
+    state: 'idle',   // idle | requesting | listening
+    active: false,
+    session: 0,
+    stream: null, ctx: null, source: null, analyser: null,
+    timeData: null, timeDataU8: null, freqData: null,
+    raf: 0, lastTs: 0,
+    smooth: 0, level: 0, flatness: 0,
+    sustainOn: false, sustainStart: 0, blowAcc: 0,
+    windClass: 0
+  };
+
+  function clamp01(v) { return v < 0 ? 0 : (v > 1 ? 1 : v); }
+
+  function micSupported() {
+    return !!(navigator.mediaDevices && typeof navigator.mediaDevices.getUserMedia === 'function');
+  }
+
+  function setMicButton(mode) {
+    var btn = $('#micBtn');
+    if (!btn) return;
+    btn.disabled = false;
+    if (mode === 'requesting') {
+      btn.classList.remove('listening');
+      btn.setAttribute('aria-pressed', 'false');
+      btn.textContent = '🎤 마이크 여는 중… (누르면 취소)';
+    } else if (mode === 'listening') {
+      btn.classList.add('listening');
+      btn.setAttribute('aria-pressed', 'true');
+      btn.textContent = MIC_LISTEN_LABEL;
+    } else {
+      btn.classList.remove('listening');
+      btn.setAttribute('aria-pressed', 'false');
+      btn.textContent = MIC_BTN_LABEL;
+    }
+  }
+
+  function hideMicNote() {
+    var note = $('#micNote');
+    if (note) { note.hidden = true; note.textContent = ''; }
+  }
+
+  function showMicError() {
+    mic.state = 'idle';
+    mic.active = false;
+    setMicButton('idle');
+    var live = $('#micLive');
+    if (live) live.hidden = true;
+    var note = $('#micNote');
+    if (note) {
+      note.textContent = MIC_ERR_TEXT;
+      note.hidden = false;
+    }
+  }
+
+  function stopMicStream(stream) {
+    try {
+      if (stream && stream.getTracks) stream.getTracks().forEach(function (t) { try { t.stop(); } catch (e) {} });
+    } catch (e) {}
+  }
+
+  function micSetWind(level, stage) {
+    var bar = $('#micMeterBar');
+    var meter = $('#micMeter');
+    var pct = Math.round(clamp01(level) * 100);
+    if (bar) { bar.style.width = pct + '%'; bar.classList.toggle('hot', level >= 0.55); }
+    if (meter) meter.setAttribute('aria-valuenow', String(pct));
+    var sway = level >= MIC_CFG.SWAY ? (level >= 0.55 ? 2 : 1) : 0;
+    if (stage) {
+      stage.classList.toggle('windy', sway > 0);
+      stage.classList.toggle('windy-strong', sway === 2);
+    }
+  }
+
+  function startMic() {
+    if (mic.state === 'requesting' || mic.state === 'listening') return;
+    hideMicNote();
+    if (!micSupported()) { showMicError(); return; }
+    mic.state = 'requesting';
+    var session = ++mic.session;
+    setMicButton('requesting');
+    var p;
+    try { p = navigator.mediaDevices.getUserMedia({ audio: true }); }
+    catch (err) { micRequestFailed(session); return; }
+    if (!p || typeof p.then !== 'function') { micRequestFailed(session); return; }
+    p.then(function (stream) {
+      if (session !== mic.session) { stopMicStream(stream); return; }
+      attachMicStream(stream, session);
+    }).catch(function () {
+      micRequestFailed(session);
+    });
+  }
+
+  function micRequestFailed(session) {
+    if (session !== mic.session) return;
+    showMicError();
+  }
+
+  function attachMicStream(stream, session) {
+    var AC = window.AudioContext || window.webkitAudioContext;
+    var ctx = null, source = null, analyser = null;
+    try {
+      if (!AC) throw new Error('no AudioContext');
+      ctx = new AC();
+      if (ctx.state === 'suspended' && ctx.resume) {
+        try { var rp = ctx.resume(); if (rp && rp.catch) rp.catch(function () {}); } catch (e) {}
+      }
+      source = ctx.createMediaStreamSource(stream);
+      analyser = ctx.createAnalyser();
+      analyser.fftSize = 2048;
+      analyser.smoothingTimeConstant = 0.45;
+      try { analyser.minDecibels = -92; analyser.maxDecibels = -22; } catch (e) {}
+      source.connect(analyser);
+    } catch (err) {
+      try { if (source && source.disconnect) source.disconnect(); } catch (e) {}
+      try {
+        if (ctx && ctx.state !== 'closed' && ctx.close) {
+          var cp = ctx.close();
+          if (cp && cp.catch) cp.catch(function () {});
+        }
+      } catch (e) {}
+      stopMicStream(stream);
+      micRequestFailed(session);
+      return;
+    }
+    mic.stream = stream;
+    mic.ctx = ctx;
+    mic.source = source;
+    mic.analyser = analyser;
+    mic.timeData = new Float32Array(analyser.fftSize);
+    mic.timeDataU8 = new Uint8Array(analyser.fftSize);
+    mic.freqData = new Uint8Array(analyser.frequencyBinCount);
+    mic.smooth = 0; mic.level = 0; mic.flatness = 0;
+    mic.sustainOn = false; mic.sustainStart = 0; mic.blowAcc = 0; mic.lastTs = 0;
+    mic.active = true;
+    mic.state = 'listening';
+    setMicButton('listening');
+    var live = $('#micLive');
+    if (live) live.hidden = false;
+    var liveText = $('#micLiveText');
+    if (liveText) liveText.textContent = "마이크가 켜졌어요! 화면에 '후~' 불어 보세요";
+    micSetWind(0, $('#stage1'));
+    try {
+      stream.getTracks().forEach(function (t) {
+        if (t && t.addEventListener) t.addEventListener('ended', function () {
+          if (mic.stream === stream) stopMic();
+        });
+      });
+    } catch (e) {}
+    try { mic.raf = requestAnimationFrame(micTick); } catch (e) { mic.raf = 0; }
+  }
+
+  function stopMic() {
+    mic.session++;   // 대기 중인 권한 요청도 함께 무효화
+    mic.state = 'idle';
+    mic.active = false;
+    if (mic.raf) { try { cancelAnimationFrame(mic.raf); } catch (e) {} }
+    mic.raf = 0;
+    try { if (mic.source && mic.source.disconnect) mic.source.disconnect(); } catch (e) {}
+    try { if (mic.analyser && mic.analyser.disconnect) mic.analyser.disconnect(); } catch (e) {}
+    stopMicStream(mic.stream);
+    try {
+      if (mic.ctx && mic.ctx.state !== 'closed' && mic.ctx.close) {
+        var cp = mic.ctx.close();
+        if (cp && cp.catch) cp.catch(function () {});
+      }
+    } catch (e) {}
+    mic.stream = null; mic.ctx = null; mic.source = null; mic.analyser = null;
+    mic.timeData = null; mic.timeDataU8 = null; mic.freqData = null;
+    mic.smooth = 0; mic.level = 0; mic.flatness = 0;
+    mic.sustainOn = false; mic.sustainStart = 0; mic.blowAcc = 0; mic.lastTs = 0;
+    micSetWind(0, $('#stage1'));
+    var live = $('#micLive');
+    if (live) live.hidden = true;
+    setMicButton('idle');
+  }
+
+  function extinguishNextByWind() {
+    for (var i = 0; i < 3; i++) {
+      if (!state.candlesOut[i]) { extinguishCandle(i); return; }
+    }
+  }
+
+  function micTick(ts) {
+    if (!mic.active || !mic.analyser) return;
+    mic.raf = requestAnimationFrame(micTick);
+    try {
+      var analyser = mic.analyser;
+      var dt = mic.lastTs ? Math.min(80, Math.max(8, ts - mic.lastTs)) : 16;
+      mic.lastTs = ts;
+
+      // 1) 시간축 RMS — 입김의 세기
+      var rms = 0, i;
+      if (typeof analyser.getFloatTimeDomainData === 'function' && mic.timeData) {
+        analyser.getFloatTimeDomainData(mic.timeData);
+        var sum = 0, td = mic.timeData;
+        for (i = 0; i < td.length; i++) { var v = td[i]; sum += v * v; }
+        rms = Math.sqrt(sum / td.length);
+      } else {
+        analyser.getByteTimeDomainData(mic.timeDataU8);
+        var sum2 = 0, u8 = mic.timeDataU8;
+        for (i = 0; i < u8.length; i++) { var w = (u8[i] - 128) / 128; sum2 += w * w; }
+        rms = Math.sqrt(sum2 / u8.length);
+      }
+
+      // 2) 스펙트럼 평탄도 — 바람·입김은 넓게 퍼지고 말소리는 좁은 대역에 몰리는 점을 이용
+      var flatness = 0.5;
+      if (typeof analyser.getByteFrequencyData === 'function' && mic.freqData) {
+        analyser.getByteFrequencyData(mic.freqData);
+        var fd = mic.freqData;
+        var sr = (mic.ctx && mic.ctx.sampleRate) || 44100;
+        var binHz = (sr / 2) / fd.length;
+        var lo = Math.max(1, Math.floor(250 / binHz));
+        var hi = Math.min(fd.length - 1, Math.floor(7000 / binHz));
+        var lin = 0, logS = 0, n = 0, spread = 0;
+        for (var k = lo; k <= hi; k++) {
+          var p = fd[k] / 255;
+          if (p < 0.004) p = 0.004;
+          lin += p; logS += Math.log(p); n++;
+          if (fd[k] > 32) spread++;
+        }
+        if (n > 0) {
+          var am = lin / n;
+          var gm = Math.exp(logS / n);
+          flatness = (am > 0 ? (gm / am) : 0) * Math.min(1, (spread / n) / 0.45);
+        } else {
+          flatness = 0;
+        }
+      }
+      mic.flatness = flatness;
+
+      // 3) 빠르게 올라가고 천천히 내려가는 세기
+      mic.smooth = rms > mic.smooth
+        ? mic.smooth + (rms - mic.smooth) * 0.6
+        : mic.smooth + (rms - mic.smooth) * 0.16;
+      var strength = clamp01((mic.smooth - MIC_CFG.RMS_FLOOR) / MIC_CFG.RMS_RANGE);
+      // 바람(백색소음 평탄도 ≈0.9)은 통과, 말소리·음정 소리(≈0.0~0.3)는 세기를 크게 깎는다
+      var tone = clamp01((flatness - 0.30) / 0.35);
+      var wind = strength * (0.08 + 0.92 * tone);
+      mic.level = wind;
+
+      micSetWind(wind, $('#stage1'));
+
+      // 4) 지속된 바람만 촛불 소등에 반영 (단발 박수·작은 말소리 걸러냄)
+      if (wind >= MIC_CFG.ON) {
+        if (!mic.sustainOn) { mic.sustainOn = true; mic.sustainStart = ts; }
+        if (ts - mic.sustainStart >= MIC_CFG.SUSTAIN_MS && !state.celebrated) {
+          mic.blowAcc += (dt / 1000) * (0.7 + wind * 2.4);
+          if (mic.blowAcc >= 1) {
+            mic.blowAcc = 0;
+            extinguishNextByWind();
+          }
+        }
+      } else {
+        mic.sustainOn = false;
+        mic.blowAcc = Math.max(0, mic.blowAcc - (dt / 1000) * 0.9);
+      }
+
+      if (state.celebrated && mic.active) stopMic();
+    } catch (e) { /* 분석 중 오류는 조용히 무시하고 계속 듣는다 */ }
+  }
+
   function celebrate() {
     if (state.celebrated) return;
     state.celebrated = true;
+    stopMic();
     var blowBtn = $('#blowBtn');
     if (blowBtn) blowBtn.hidden = true;
+    var micBtn = $('#micBtn');
+    if (micBtn) micBtn.hidden = true;
     var cbox = $('#celebrateBox');
     if (cbox) cbox.hidden = false;
     var s1 = $('#stage1');
@@ -1758,6 +2061,10 @@ body:not([data-studio="1"]) #makeBtn{display:none !important}
     });
     var blowBtn = $('#blowBtn');
     if (blowBtn) { blowBtn.hidden = false; blowBtn.disabled = false; blowBtn.textContent = '💨 후~ 불어서 끄기'; }
+    stopMic();
+    hideMicNote();
+    var micBtnReset = $('#micBtn');
+    if (micBtnReset) micBtnReset.hidden = false;
     var cbox = $('#celebrateBox');
     if (cbox) cbox.hidden = true;
     var s1 = $('#stage1');
@@ -1994,6 +2301,7 @@ body:not([data-studio="1"]) #makeBtn{display:none !important}
     var toastEl = $('#toast');
     if (toastEl) toastEl.classList.remove('show');
     confetti.stop();
+    if (mic.active || mic.state !== 'idle') { stopMic(); hideMicNote(); }
     state.currentView = 'studio';
     document.body.dataset.mode = 'studio';
     populateStudio(prefill || state.currentData || DEFAULT_DATA);
@@ -2091,6 +2399,10 @@ body:not([data-studio="1"]) #makeBtn{display:none !important}
     });
 
     $('#blowBtn').addEventListener('click', blowAll);
+    $('#micBtn').addEventListener('click', function () {
+      if (mic.state === 'idle') startMic();
+      else stopMic();
+    });
     $('#replayBtn').addEventListener('click', function () {
       resetCardExperience({ keepScroll: true });
       try { window.scrollTo({ top: 0, behavior: 'smooth' }); } catch (e) { window.scrollTo(0, 0); }
@@ -2192,6 +2504,17 @@ body:not([data-studio="1"]) #makeBtn{display:none !important}
       stage3Unlocked: state.stage3Unlocked,
       audioMuted: state.audioMuted,
       confettiActive: state.confettiActive,
+      mic: {
+        supported: micSupported(),
+        state: mic.state,
+        active: mic.active,
+        level: Math.round(mic.level * 100) / 100,
+        rms: Math.round(mic.smooth * 1000) / 1000,
+        flatness: Math.round(mic.flatness * 1000) / 1000,
+        sustaining: mic.sustainOn,
+        windy: !!($('#stage1') && $('#stage1').classList.contains('windy')),
+        windyStrong: !!($('#stage1') && $('#stage1').classList.contains('windy-strong'))
+      },
       encoded: encodeData(state.currentData)
     };
   };
